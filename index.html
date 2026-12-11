@@ -102,6 +102,25 @@ body::before { content: ''; position: fixed; inset: 0; background: radial-gradie
 .cardwrap .cap .away { color: var(--accent2); }
 .cardwrap .cap .away.zero { color: var(--gold); animation: pulse .6s infinite; }
 .bcard { font-size: 16px; }
+/* Short phones: tighten everything above the card so the whole card fits above the BINGO! button. */
+@media (max-height: 760px) {
+  #status { margin-bottom: 8px; padding-top: 8px; padding-bottom: 6px; }
+  #status .in { padding: 6px 10px; }
+  .tabs { margin-bottom: 8px; }
+  .patstrip { padding: 6px 10px; margin-bottom: 8px; gap: 10px; }
+  .patstrip .pat { font-size: 7px; }
+  .patstrip .t b { font-size: 17px; }
+  .patstrip .t small { display: none; }
+  .captain { margin-bottom: 8px; }
+  .captain .btn { padding: 9px 8px; }
+  .calledrow { min-height: 40px; margin-bottom: 6px; }
+  .calledrow .ball, .calledrow .ball.word { font-size: 16px; }
+  .calledrow .ball.now, .calledrow .ball.now.word { font-size: 22px; }
+  .cardwrap .cap { margin-bottom: 6px; }
+  #bingoBar { padding-top: 6px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  #bingoBtn { font-size: 28px; padding: 13px; }
+  #bingoBtn.calm { font-size: 18px; padding: 13px; }
+}
 #bingoBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; padding: 10px 14px calc(14px + env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--bg3) 35%); display: none; }
 #bingoBar.on { display: block; }
 #bingoBar .in { max-width: 432px; margin: 0 auto; }
@@ -241,7 +260,11 @@ body::before { content: ''; position: fixed; inset: 0; background: radial-gradie
   $('#ver').textContent = 'VERSION ' + F.VERSION;
   F.pressFx();
 
-  function show(id) { document.querySelectorAll('.view').forEach(function (n) { n.classList.toggle('on', n.id === id); }); $('#bingoBar').classList.toggle('on', id === 'play' && !!(me && me.playing) && S.phase !== 'gameOver'); }
+  // A new screen always opens at its top (the join page's scroll, or the phone keyboard's, would otherwise carry over).
+
+  var shownView = null;
+
+  function show(id) { if (id !== shownView) { shownView = id; window.scrollTo(0, 0); } document.querySelectorAll('.view').forEach(function (n) { n.classList.toggle('on', n.id === id); }); $('#bingoBar').classList.toggle('on', id === 'play' && !!(me && me.playing) && S.phase !== 'gameOver'); }
   var toastTimer, toastOut;
   function toast(msg) {
     var t = $('#toast');
@@ -422,7 +445,23 @@ body::before { content: ''; position: fixed; inset: 0; background: radial-gradie
     else h += mainHtml();
     F.morph($('#play .wrap'), h);
     renderBingoBar();
+    fitCards();
   }
+  // Keep the whole card above the BINGO! button on short phones: shrink it (never below 250 px wide)
+  // until its bottom row clears the bar, measured as if the page were scrolled to the top.
+  function fitCards() {
+    var wraps = Array.prototype.slice.call(document.querySelectorAll('#play .wrap .cardwrap'));
+    wraps.forEach(function (c) { c.style.maxWidth = ''; c.style.marginLeft = ''; c.style.marginRight = ''; });
+    var bar = $('#bingoBar'), first = wraps[0] && wraps[0].querySelector('.bcard');
+    if (!first || !bar.classList.contains('on')) return;
+    var r = first.getBoundingClientRect(), ww = wraps[0].getBoundingClientRect().width;
+    var room = window.innerHeight - bar.offsetHeight + 8 - (r.top + window.scrollY);
+    if (!(r.width > 0) || r.height <= room) return;
+    var mw = Math.max(250, Math.floor(ww - r.width + r.width * room / r.height));
+    if (mw >= ww) return;
+    wraps.forEach(function (c) { c.style.maxWidth = mw + 'px'; c.style.marginLeft = 'auto'; c.style.marginRight = 'auto'; });
+  }
+  window.addEventListener('resize', function () { if (S && S.phase !== 'lobby' && $('#play').classList.contains('on')) fitCards(); });
   function statusHtml() {
     var g = G();
     if (!me.playing) return '<div id="status" data-key="status"><div class="in"><div class="mid"><b>Watching</b></div></div></div>';

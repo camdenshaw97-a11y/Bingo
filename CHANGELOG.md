@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 — 2026-12-11
+
+**Your card fits on small phones**
+- On shorter phones the whole card now sits above the BINGO! button. Before, the bottom row was hidden behind the button even on an iPhone 14-size screen, and you had to scroll to see it. The strip above the card is tighter on short screens (the pattern's one-line description is hidden and the last-called balls are smaller), and if the card still would not fit, it shrinks just enough to clear the button (never below 250 px wide). Checked at 360×640, 375×667, 390×844 and 430×932. The very smallest phones (320×568) still scroll a little.
+
+**Phones**
+- A new screen now always opens at its top. Before, the scroll from the join page (or from the phone's keyboard) carried over after joining, so the top of the lobby or the game (your name, the room code) could open cut off.
+
+**Join a game list**
+- The Game Night page's "Join a game" list no longer offers a room that everyone has left. The `/rooms` list now counts only the phones connected right now, and leaves off a room with no phone and no TV open. Before, a finished or abandoned game stayed on the list, with its old player count, for up to 45 minutes.
+
 ## 1.1.0 — 2026-12-11
 
 **Join from the Game Night page**
