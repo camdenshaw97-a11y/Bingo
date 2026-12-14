@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 — 2026-12-14
+
+**Bot difficulty, bot by bot**
+- Every bot on the TV's "At the table" list now has its own difficulty slider: Rookie, Easy, Normal, Hard or Expert. New bots start at Normal, which plays exactly like bots did before. Slide it and let go; it takes effect straight away, even in the middle of a round.
+- Rookie and Easy bots daub slowly, sometimes overlook a called number for a few balls, take longer to notice they have a bingo, and are more likely to shout a false bingo. Hard bots are quick and rarely jump the gun. Expert bots daub almost the moment a ball drops, shout as soon as they have it, and never false-shout.
+- The setting is kept if the server restarts mid-game.
+
 ## 1.2.0 — 2026-12-11
 
 **Your card fits on small phones**

@@ -56,6 +56,9 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
 #lobby .pods li.off { opacity: .5; }
 #lobby .pods li .tag { font: 900 10px/1 var(--text); letter-spacing: .2em; background: var(--accent); color: #fff; padding: 5px 9px; border-radius: 999px; }
 #lobby .pods li .tag.cap { background: var(--gold-bg); color: var(--gold-ink); }
+#lobby .pods li .lvl { margin-left: auto; flex: none; display: flex; align-items: center; gap: 8px; }
+#lobby .pods li .lvl b { width: 66px; font: 900 11px/1 var(--text); letter-spacing: .18em; color: var(--accent2); text-align: right; }
+#lobby .pods li .lvl input { width: 104px; accent-color: var(--gold); cursor: pointer; }
 #lobby .pods .empty { padding: 18px; text-align: center; font: 400 19px/1.3 var(--text); color: var(--faint); box-shadow: inset 0 0 0 1.5px var(--dim); border-radius: 14px; }
 #lobby .setup { position: absolute; left: 1160px; top: 160px; width: 700px; height: 880px; padding: 30px 34px 120px; box-sizing: border-box; overflow: hidden; }
 .opt { margin-bottom: 16px; }
@@ -518,7 +521,7 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
     $('#podHead').textContent = s.players.length + ' of ' + s.maxPlayers;
     $('#btnUnbot').style.display = s.players.some(function (p) { return p.bot; }) ? '' : 'none';
     F.morph($('#podList'), s.players.length
-      ? s.players.map(function (p) { return '<li data-key="p' + p.id + '" class="' + (p.on ? '' : 'off') + '">' + med(p.id) + esc(p.name) + (p.bot ? '<span class="tag">BOT</span>' : '') + (p.id === s.captain ? '<span class="tag cap">CAPTAIN</span>' : '') + '</li>'; }).join('')
+      ? s.players.map(function (p) { return '<li data-key="p' + p.id + '" class="' + (p.on ? '' : 'off') + '">' + med(p.id) + esc(p.name) + (p.bot ? '<span class="tag">BOT</span>' : '') + (p.id === s.captain ? '<span class="tag cap">CAPTAIN</span>' : '') + (p.bot ? botSlider(p) : '') + '</li>'; }).join('')
       : '<li class="empty">Nobody yet. Scan the code.</li>');
     var seatsLeft = s.maxPlayers - s.players.length;
     if (s.players.length && seatsLeft > 0 && !document.querySelector('#podList .empty')) { var li = document.createElement('li'); li.className = 'empty'; li.textContent = seatsLeft + (seatsLeft === 1 ? ' seat open' : ' seats open'); $('#podList').appendChild(li); }
@@ -569,6 +572,11 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
     else if (a === 'editList') { editList(st.pool, st); return; }
     saveSettings(st);
   });
+  // Each bot's difficulty: a slider on its row, sent when let go.
+  var BOT_LEVELS = ['ROOKIE', 'EASY', 'NORMAL', 'HARD', 'EXPERT'];
+  function botSlider(p) { var v = p.level || 3; return '<span class="lvl" data-key="lv" title="How good this bot is"><b>' + BOT_LEVELS[v - 1] + '</b><input type="range" min="1" max="5" step="1" value="' + v + '" data-bot="' + p.id + '" aria-label="' + esc(p.name) + ' difficulty"></span>'; }
+  $('#podList').addEventListener('input', function (e) { var i = e.target.closest('input[data-bot]'); if (i) i.previousElementSibling.textContent = BOT_LEVELS[i.value - 1]; });
+  $('#podList').addEventListener('change', function (e) { var i = e.target.closest('input[data-bot]'); if (i && conn) { conn.send({ t: 'h', a: 'botLevel', id: i.getAttribute('data-bot'), level: Number(i.value) }); i.blur(); } });
   $('#btnBot').onclick = function () { if (conn) conn.send({ t: 'h', a: 'addBot' }); };
   $('#btnUnbot').onclick = function () { if (conn) conn.send({ t: 'h', a: 'removeBot' }); };
 

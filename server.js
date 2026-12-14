@@ -42,6 +42,9 @@ const MAX_PLAYERS = 12;
 const MIN_PLAYERS = 1;
 const BOT_NAMES = ['DOT', 'DAUBER', 'LUCKY', 'BINGO BOB', 'MARGE', 'ETHEL', 'CLYDE', 'PEARL', 'GUS', 'DOLLY', 'ROY', 'BETTY'];
 const BOT_MS = 700;
+// Bot difficulty, set per bot on the TV: 1 Rookie, 2 Easy, 3 Normal (the old behaviour), 4 Hard, 5 Expert.
+const BOT_LEVELS = 5, BOT_LEVEL_DEFAULT = 3;
+const botLevel = v => { const n = Math.round(Number(v)); return n >= 1 && n <= BOT_LEVELS ? n : BOT_LEVEL_DEFAULT; };
 const CARD_CHOICES = [1, 2, 3];
 const PACE_CHOICES = [0, 4, 6, 8, 12];          // seconds between balls; 0 = the TV (or captain) calls the next one
 const DAUB_CHOICES = ['tap', 'auto'];
@@ -216,7 +219,7 @@ function freeFace(room) { return Bingo.FACES.find(f => !faceTaken(room, f, null)
 function packRoom(room, lean, kind) {
   const data = {
     v: BACKUP_V, at: Date.now(), kind: kind || 'backup', code: room.code, adminToken: room.adminToken,
-    players: [...room.players.values()].map(p => ({ id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: !!p.bot })),
+    players: [...room.players.values()].map(p => ({ id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: !!p.bot, level: p.bot ? botLevel(p.level) : undefined })),
     order: room.order, settings: room.settings, chats: lean ? {} : room.chats, game: room.game, fxSeq: room.fxSeq
   };
   const iv = crypto.randomBytes(12);
@@ -257,7 +260,7 @@ function hydrateRoom(d, code, opts) {
   };
   const hold = Date.now() + SEAT_HOLD_MS;
   for (const p of d.players) {
-    if (p.bot) room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: true, connected: true, ws: null, hold: 0, goneAt: 0 });
+    if (p.bot) room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: true, level: botLevel(p.level), connected: true, ws: null, hold: 0, goneAt: 0 });
     else room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, connected: false, ws: null, hold, goneAt: Date.now(), waitingFor: true });
   }
   const g = room.game;
@@ -592,7 +595,7 @@ function addBot(room) {
   if (seats(room).length >= MAX_PLAYERS) return;
   const used = new Set([...room.players.values()].map(p => p.name));
   const name = BOT_NAMES.find(n => !used.has(n)) || ('BOT ' + crypto.randomInt(100, 999));
-  const p = { id: rid(6), token: rid(), name, color: freeColor(room), face: freeFace(room), bot: true, connected: true, ws: null, hold: 0, goneAt: 0 };
+  const p = { id: rid(6), token: rid(), name, color: freeColor(room), face: freeFace(room), bot: true, level: BOT_LEVEL_DEFAULT, connected: true, ws: null, hold: 0, goneAt: 0 };
   room.players.set(p.id, p);
   room.order.push(p.id);
   const g = room.game;
@@ -626,7 +629,12 @@ function botTick(room) {
     if (!isBot(room, id)) continue;
     const p = room.players.get(id), me = P(g, id);
     if (me.claimedAt) continue;
-    const speed = 0.4 + nerve(id, 'speed') * 0.6;     // how quick a dauber
+    const lv = botLevel(p.level);
+    // How quick a dauber: Normal is the old 0.4-1; Rookie is slow and slower still to notice a bingo.
+    const speed = [0, 0.25 * nerve(id, 'speed'), 0.15 + nerve(id, 'speed') * 0.4, 0.4 + nerve(id, 'speed') * 0.6, 0.75 + nerve(id, 'speed') * 0.25, 1][lv];
+    const drag = lv === 1 ? 1.8 : lv === 2 ? 1.3 : 1;
+    const ballMs = (g.pace ? g.pace * 1000 : 4000) / SPEED;
+    const missP = [0, 0.3, 0.12, 0, 0, 0][lv];        // Rookies and Easy bots overlook a number for a few balls
     // Daub what's been called, one square at a time, a beat after the ball.
     if (g.daub === 'tap') {
       let did = false;
@@ -635,19 +643,20 @@ function botTick(room) {
         for (let s = 0; s < 25; s++) {
           if (me.daubs[k][s] || !g.calledSet[card[s]]) continue;
           const calledIdx = g.called.indexOf(card[s]);
-          const age = (now - g.lastBallAt) + (g.called.length - 1 - calledIdx) * (g.pace ? g.pace * 1000 : 4000) / SPEED;
-          if (age > (400 + 2200 * (1 - speed)) / SPEED) { me.daubs[k][s] = true; me.stats.daubs++; did = true; break; }
+          const age = (now - g.lastBallAt) + (g.called.length - 1 - calledIdx) * ballMs;
+          const late = missP && nerve(id, 'miss|' + g.ri + '|' + k + '|' + s) < missP ? 3 * ballMs : 0;
+          if (age > (400 + 2200 * (1 - speed)) * drag / SPEED + late) { me.daubs[k][s] = true; me.stats.daubs++; did = true; break; }
         }
       });
     }
     const best = bestCard(g, me);
     if (best.away === 0) {
       if (!me.botBingoAt) me.botBingoAt = now;
-      else if (now - me.botBingoAt > (700 + 2600 * (1 - speed)) / SPEED) { claim(room, p); changed = true; }
+      else if (now - me.botBingoAt > (700 + 2600 * (1 - speed)) * drag / SPEED) { claim(room, p); changed = true; }
     } else {
       me.botBingoAt = 0;
-      // Once in a while a jumpy bot gets excited one square early (at most once a round).
-      if (best.away === 1 && g.phase === 'play' && !me.botFalse && me.lockedUntil < now && nerve(id, 'jumpy') > 0.6 && chance(0.004)) { me.botFalse = true; claim(room, p); changed = true; }
+      // Once in a while a jumpy bot gets excited one square early (at most once a round). Easier bots are jumpier; Experts never are.
+      if (best.away === 1 && g.phase === 'play' && !me.botFalse && me.lockedUntil < now && lv < 5 && nerve(id, 'jumpy') > [0, 0.3, 0.45, 0.6, 0.85][lv] && chance([0, 0.008, 0.006, 0.004, 0.002][lv])) { me.botFalse = true; claim(room, p); changed = true; }
     }
   }
   return changed;
@@ -663,6 +672,7 @@ function adminAction(room, m) {
     case 'settings': if (!g) room.settings = cleanSettings(Object.assign({}, room.settings, m.settings || {})); return;
     case 'kick': { const x = room.players.get(m.id); if (x) dropPlayer(room, x, true); return; }
     case 'addBot': if (!g || g.phase !== 'gameOver') addBot(room); return;
+    case 'botLevel': { const x = room.players.get(m.id); if (x && x.bot) x.level = botLevel(m.level); return; }
     case 'removeBot': {
       if (g) return;
       const bots = seats(room).map(id => room.players.get(id)).filter(x => x.bot);
@@ -684,7 +694,7 @@ function adminAction(room, m) {
 
 function publicState(room) {
   const g = room.game;
-  const pl = id => { const p = room.players.get(id); return p ? { id: p.id, name: p.name, on: p.connected, color: p.color, face: p.face, bot: !!p.bot } : null; };
+  const pl = id => { const p = room.players.get(id); return p ? { id: p.id, name: p.name, on: p.connected, color: p.color, face: p.face, bot: !!p.bot, level: p.bot ? botLevel(p.level) : undefined } : null; };
   const s = {
     code: room.code, phase: g ? g.phase : 'lobby',
     players: (g ? g.order.filter(id => room.players.has(id)) : seats(room)).map(pl).filter(Boolean),
