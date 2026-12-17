@@ -17,6 +17,7 @@ const zlib = require('zlib');
 const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
 const Bingo = require('./bingo');
+const Profiles = require('./profiles');
 
 const PORT = process.env.PORT || 3000;
 const PUB = __dirname;
@@ -219,7 +220,7 @@ function freeFace(room) { return Bingo.FACES.find(f => !faceTaken(room, f, null)
 function packRoom(room, lean, kind) {
   const data = {
     v: BACKUP_V, at: Date.now(), kind: kind || 'backup', code: room.code, adminToken: room.adminToken,
-    players: [...room.players.values()].map(p => ({ id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: !!p.bot, level: p.bot ? botLevel(p.level) : undefined })),
+    players: [...room.players.values()].map(p => ({ id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: !!p.bot, level: p.bot ? botLevel(p.level) : undefined, gnp: p.gnp || '' })),
     order: room.order, settings: room.settings, chats: lean ? {} : room.chats, game: room.game, fxSeq: room.fxSeq
   };
   const iv = crypto.randomBytes(12);
@@ -261,7 +262,7 @@ function hydrateRoom(d, code, opts) {
   const hold = Date.now() + SEAT_HOLD_MS;
   for (const p of d.players) {
     if (p.bot) room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: true, level: botLevel(p.level), connected: true, ws: null, hold: 0, goneAt: 0 });
-    else room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, connected: false, ws: null, hold, goneAt: Date.now(), waitingFor: true });
+    else room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, gnp: p.gnp || '', connected: false, ws: null, hold, goneAt: Date.now(), waitingFor: true });
   }
   const g = room.game;
   if (g && g.clock) {
@@ -548,6 +549,25 @@ function endGame(room, why) {
   g.awards = awards(room);
   log(room, g.champions.length ? g.champions.map(id => pname(room, id)).join(' & ') + (g.champions.length > 1 ? ' are the champions!' : ' is the champion!') : 'No champion tonight.', 'end');
   fx(room, 'gameOver');
+  reportProfiles(room);
+}
+// Save the game to the stats of players who played as their Game Night profile.
+function reportProfiles(room) {
+  const g = room.game;
+  if (!g || g.reported) return;
+  g.reported = true;
+  const ids = inGame(g), ranked = ids.slice().sort((a, b) => P(g, b).points - P(g, a).points);
+  const people = ids.map(id => room.players.get(id)).filter(p => p && !p.bot);
+  Profiles.report({
+    game: 'bingo', room: room.code, kind: 'versus', bots: ids.some(id => (room.players.get(id) || {}).bot),
+    humans: people.length, meta: { early: g.why === 'early' },
+    players: people.map(p => {
+      const me = P(g, p.id), st = me.stats;
+      const s = { points: me.points, bingos: st.bingos, daubs: st.daubs, falses: st.falses };
+      if (st.fastest != null) s.fastest = Math.round(st.fastest / 100) / 10;
+      return { gnp: p.gnp, won: g.champions.includes(p.id), score: me.points, place: ranked.indexOf(p.id) + 1, stats: s };
+    })
+  });
 }
 function awards(room) {
   const g = room.game, ids = inGame(g), out = [];
@@ -852,6 +872,7 @@ function onMessage(ws, m) {
       }
       fx(room, 'joined', { name: p.name, pid: p.id, late: !!g });
     }
+    p.gnp = Profiles.token(m.gnp) || p.gnp || '';
     attach(ws, room, p);
     send(ws, { t: 'joined', code: room.code, token: p.token, id: p.id });
     return pushAll(room);
@@ -860,6 +881,7 @@ function onMessage(ws, m) {
     const room = rooms.get(clean(m.code, 4).toUpperCase());
     const p = room && [...room.players.values()].find(x => x.token === m.token);
     if (!p) return send(ws, { t: 'error', code: 'noroom', msg: 'That game has ended.', wait: !room && justStarted() });
+    if (Profiles.token(m.gnp)) p.gnp = Profiles.token(m.gnp);
     attach(ws, room, p);
     send(ws, { t: 'joined', code: room.code, token: p.token, id: p.id });
     return pushAll(room);
