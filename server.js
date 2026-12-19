@@ -21,7 +21,7 @@ const Profiles = require('./profiles');
 
 const PORT = process.env.PORT || 3000;
 const PUB = __dirname;
-const PAGE_FILES = new Set(['index.html', 'tv.html', 'common.js', 'bingo.js', 'style.css', 'lilita.woff2', 'nunito-400.woff2', 'nunito-700.woff2', 'nunito-900.woff2']);
+const PAGE_FILES = new Set(['index.html', 'tv.html', 'common.js', 'phones.js', 'bingo.js', 'style.css', 'lilita.woff2', 'nunito-400.woff2', 'nunito-700.woff2', 'nunito-900.woff2']);
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -31,7 +31,7 @@ const MIME = {
 // A fingerprint of the pages as they are right now, so a screen left open across an update reloads itself.
 const BUILD = (() => {
   const h = crypto.createHash('sha1');
-  for (const f of ['index.html', 'tv.html', 'common.js', 'bingo.js', 'style.css']) {
+  for (const f of ['index.html', 'tv.html', 'common.js', 'phones.js', 'bingo.js', 'style.css']) {
     try { h.update(fs.readFileSync(path.join(PUB, f))); } catch (e) { /* missing file: nothing to add */ }
   }
   return h.digest('hex').slice(0, 12);
@@ -219,7 +219,7 @@ function freeFace(room) { return Bingo.FACES.find(f => !faceTaken(room, f, null)
 
 function packRoom(room, lean, kind) {
   const data = {
-    v: BACKUP_V, at: Date.now(), kind: kind || 'backup', code: room.code, adminToken: room.adminToken,
+    v: BACKUP_V, at: Date.now(), kind: kind || 'backup', code: room.code, adminToken: room.adminToken, phones: !!room.phones,
     players: [...room.players.values()].map(p => ({ id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: !!p.bot, level: p.bot ? botLevel(p.level) : undefined, gnp: p.gnp || '' })),
     order: room.order, settings: room.settings, chats: lean ? {} : room.chats, game: room.game, fxSeq: room.fxSeq
   };
@@ -259,6 +259,7 @@ function hydrateRoom(d, code, opts) {
     code, adminToken: opts.adminToken, touched: Date.now(), displays: new Set(), players: new Map(), order: d.order || [],
     settings: cleanSettings(d.settings), chats: d.chats && typeof d.chats === 'object' ? d.chats : {}, game: d.game, fx: [], fxSeq: (d.fxSeq || 0) + 50, timer: null, botTimer: null
   };
+  room.phones = !!d.phones;
   const hold = Date.now() + SEAT_HOLD_MS;
   for (const p of d.players) {
     if (p.bot) room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: true, level: botLevel(p.level), connected: true, ws: null, hold: 0, goneAt: 0 });
@@ -716,7 +717,7 @@ function publicState(room) {
   const g = room.game;
   const pl = id => { const p = room.players.get(id); return p ? { id: p.id, name: p.name, on: p.connected, color: p.color, face: p.face, bot: !!p.bot, level: p.bot ? botLevel(p.level) : undefined } : null; };
   const s = {
-    code: room.code, phase: g ? g.phase : 'lobby',
+    code: room.code, phones: !!room.phones, phase: g ? g.phase : 'lobby',
     players: (g ? g.order.filter(id => room.players.has(id)) : seats(room)).map(pl).filter(Boolean),
     captain: captainId(room), settings: room.settings,
     minPlayers: MIN_PLAYERS, maxPlayers: MAX_PLAYERS, cardChoices: CARD_CHOICES, paceChoices: PACE_CHOICES, maxRounds: MAX_ROUNDS,
@@ -827,6 +828,7 @@ function onMessage(ws, m) {
 
   if (m.t === 'create') {
     const room = newRoom();
+    room.phones = !!m.phones;                        // started on a phone, with no TV (phones.js)
     room.settings = cleanSettings(m.settings);
     showOn(ws, room, true);
     send(ws, { t: 'created', code: room.code, token: room.adminToken });
