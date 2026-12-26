@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.7.0 — 2026-12-26
+
+**The look and controls of the newer games**
+- **New TV lobby**: twelve seats that fill in as people join, the game in four steps, and tonight's rounds and settings as tiles. Click one to change it. The small print during the game is bigger.
+- **New phone screens**: a top bar with the room code, How to play and the menu, and more room for your card. Leaving the game is in the menu.
+- **Admin panel**: menu, Admin controls, then the PIN. Pause, call a ball, skip, slow the caller down or speed it up, end a round nobody will win, shout BINGO for someone who's away, fix a score, hand over the captaincy, rename, kick or block.
+- **Pause anywhere**, from the captain's phone, an admin's or the TV. Between balls your card stays on your phone so you can catch up. A paused game stays paused through a server restart.
+- **The captain's phone sets up the night**: rounds, cards, pace, daubing, voice, bots, and lists of your own. The TV still can too. The pace can also change mid-game.
+- **How close was it?** After the last round, a chart of how many squares everyone still needed, ball by ball. It also says who had a bingo and never shouted.
+- Fixed: a phone that was kicked could rejoin with its old key. The star on the FREE square no longer spills over.
+- The admin panel needs `ADMIN_PIN` set on the server. Without it the panel stays locked and the game plays as before.
+
 ## 1.6.0 — 2026-12-19
 
 - **Phones only.** No TV needed any more. On the join screen, type your name and tap **No TV? Start a phones-only game**: that phone starts the room and joins it, and everyone else joins with its code as usual.
