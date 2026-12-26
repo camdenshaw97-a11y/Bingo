@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0 — 2026-12-26
+
+**A walkthrough for first-time hosts**
+- The TV now walks people through the start, one step at a time: whoever is in charge scans in first, then everyone else joins,
+  and it says who has to tap start. It leaves by itself when the game starts.
+- On the phone in charge, a card says what to do next, with a start button when the game is ready.
+- "Skip the walkthrough" (TV) and "Hide" (phone) are remembered. A small button brings it back.
+- Opening the TV page on a phone now offers to set that phone up as the TV, full screen, from Game Night.
+- It is the same file, guide.js, in every game. It only reads the lobby and presses its buttons.
+
 ## 1.6.0 — 2026-12-19
 
 - **Phones only.** No TV needed any more. On the join screen, type your name and tap **No TV? Start a phones-only game**: that phone starts the room and joins it, and everyone else joins with its code as usual.
