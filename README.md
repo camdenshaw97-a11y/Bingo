@@ -25,9 +25,14 @@ On Render: a free Node web service from this repo, build `npm install`, start `n
 - **Awards** at the end: Fastest Finger, False Alarm, Heartbreaker (one square away the most), Daub Machine, Good Sport. Most points is champion; ties share it. Play again keeps the table.
 - **Also**: private chat between phones, jump in mid-game (you get a card straight away), leave and come back with the same name, reconnect, restart survival (the TV holds a sealed copy of the room), pause, skip, keyboard shortcuts on the TV (space = next ball / skip, P pause, M sound, V voice, F full screen).
 
+## Admin controls
+
+Any phone can unlock the admin panel: menu, **Admin controls**, then the PIN. The PIN is the `ADMIN_PIN` environment variable on the server (Render: Environment). It is never in the code, and with none set the panel stays locked.
+
 ## Files
 
 - `server.js` — the whole game: rooms, dealing, the caller, daubs, claims, scoring, bots, restart survival.
 - `bingo.js` — the rules shared with the pages: the ball pool, cards, the patterns and how to check them, colours and faces.
 - `tv.html`, `index.html`, `common.js`, `style.css` — the TV, the phone, and what they share (connection, dialogs, synthesized sounds, the caller's voice, ball and card drawing).
-- `test/play.js` — the test suite.
+- `admin.js`, `party.js` — the admin panel (server half), and the phone's menu, sheets and pause screen. The same two files are in each of the earlier games.
+- `test/play.js`, `test/admin.js` — the test suite.

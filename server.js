@@ -18,10 +18,11 @@ const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
 const Bingo = require('./bingo');
 const Profiles = require('./profiles');
+const adminControls = require('./admin');
 
 const PORT = process.env.PORT || 3000;
 const PUB = __dirname;
-const PAGE_FILES = new Set(['index.html', 'tv.html', 'common.js', 'guide.js', 'phones.js', 'bingo.js', 'style.css', 'lilita.woff2', 'nunito-400.woff2', 'nunito-700.woff2', 'nunito-900.woff2']);
+const PAGE_FILES = new Set(['index.html', 'tv.html', 'common.js', 'guide.js', 'phones.js', 'party.js', 'bingo.js', 'style.css', 'lilita.woff2', 'nunito-400.woff2', 'nunito-700.woff2', 'nunito-900.woff2']);
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -31,7 +32,7 @@ const MIME = {
 // A fingerprint of the pages as they are right now, so a screen left open across an update reloads itself.
 const BUILD = (() => {
   const h = crypto.createHash('sha1');
-  for (const f of ['index.html', 'tv.html', 'common.js', 'guide.js', 'phones.js', 'bingo.js', 'style.css']) {
+  for (const f of ['index.html', 'tv.html', 'common.js', 'guide.js', 'phones.js', 'party.js', 'bingo.js', 'style.css']) {
     try { h.update(fs.readFileSync(path.join(PUB, f))); } catch (e) { /* missing file: nothing to add */ }
   }
   return h.digest('hex').slice(0, 12);
@@ -192,7 +193,9 @@ function cleanSettings(s) {
 function newRoom() {
   const room = {
     code: makeCode(), adminToken: rid(), touched: Date.now(), displays: new Set(), players: new Map(),
-    order: [], settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), chats: {}, game: null, fx: [], fxSeq: 0, timer: null, botTimer: null
+    order: [], settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)), chats: {}, game: null, fx: [], fxSeq: 0, timer: null, botTimer: null,
+    leader: null,         // the captain an admin picked, if any
+    blocked: []           // names an admin kicked for good
   };
   rooms.set(room.code, room);
   return room;
@@ -205,6 +208,7 @@ const pname = (room, id) => { const p = room.players.get(id); return p ? p.name 
 const seats = room => room.order.filter(id => room.players.has(id));
 const captainId = room => {
   const ids = seats(room).filter(id => !room.players.get(id).bot && !(room.game && room.game.players[id] && room.game.players[id].left));
+  if (ids.includes(room.leader) && room.players.get(room.leader).connected) return room.leader;
   return ids.find(id => room.players.get(id).connected) || ids[0] || null;
 };
 function freeColor(room) {
@@ -220,7 +224,8 @@ function freeFace(room) { return Bingo.FACES.find(f => !faceTaken(room, f, null)
 function packRoom(room, lean, kind) {
   const data = {
     v: BACKUP_V, at: Date.now(), kind: kind || 'backup', code: room.code, adminToken: room.adminToken, phones: !!room.phones,
-    players: [...room.players.values()].map(p => ({ id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: !!p.bot, level: p.bot ? botLevel(p.level) : undefined, gnp: p.gnp || '' })),
+    players: [...room.players.values()].map(p => ({ id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: !!p.bot, level: p.bot ? botLevel(p.level) : undefined, admin: !!p.admin, gnp: p.gnp || '' })),
+    leader: room.leader, blocked: room.blocked,
     order: room.order, settings: room.settings, chats: lean ? {} : room.chats, game: room.game, fxSeq: room.fxSeq
   };
   const iv = crypto.randomBytes(12);
@@ -257,16 +262,17 @@ function saveInfo(room) {
 function hydrateRoom(d, code, opts) {
   const room = {
     code, adminToken: opts.adminToken, touched: Date.now(), displays: new Set(), players: new Map(), order: d.order || [],
-    settings: cleanSettings(d.settings), chats: d.chats && typeof d.chats === 'object' ? d.chats : {}, game: d.game, fx: [], fxSeq: (d.fxSeq || 0) + 50, timer: null, botTimer: null
+    settings: cleanSettings(d.settings), chats: d.chats && typeof d.chats === 'object' ? d.chats : {}, game: d.game, fx: [], fxSeq: (d.fxSeq || 0) + 50, timer: null, botTimer: null,
+    leader: d.leader || null, blocked: d.blocked || []
   };
   room.phones = !!d.phones;
   const hold = Date.now() + SEAT_HOLD_MS;
   for (const p of d.players) {
     if (p.bot) room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, bot: true, level: botLevel(p.level), connected: true, ws: null, hold: 0, goneAt: 0 });
-    else room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, gnp: p.gnp || '', connected: false, ws: null, hold, goneAt: Date.now(), waitingFor: true });
+    else room.players.set(p.id, { id: p.id, token: p.token, name: p.name, color: p.color, face: p.face, admin: !!p.admin, gnp: p.gnp || '', connected: false, ws: null, hold, goneAt: Date.now(), waitingFor: true });
   }
   const g = room.game;
-  if (g && g.clock) {
+  if (g && g.clock && !g.paused) {          // a paused game's clock is already standing still
     const used = Math.max(0, Math.min(Number(opts.idle) || 0, 10 * 60 * 1000));
     g.clock.at = Date.now() + Math.max(0, g.clock.at - d.at - used) + RESTORE_GRACE_MS;
   }
@@ -295,17 +301,19 @@ function restoreRoom(blob, code, token, idle) {
 
 /* ------------------------------------------------------------ the clock */
 
+// The time as this game sees it: a paused one stays at the moment it was paused.
+const clockNow = g => (g && g.paused && g.pausedAt) || Date.now();
 function clearTimer(room) { if (room.timer) { clearTimeout(room.timer); room.timer = null; } }
 function setClock(room, what, ms, show) {
   ms = Math.round(ms / SPEED);
-  room.game.clock = { what, at: Date.now() + ms, len: ms, show: !!show };
+  room.game.clock = { what, at: clockNow(room.game) + ms, len: ms, show: !!show };
   armTimer(room);
 }
 function stopClock(room) { if (room.game) room.game.clock = null; clearTimer(room); }
 function armTimer(room) {
   clearTimer(room);
   const g = room.game;
-  if (!g || !g.clock) return;
+  if (!g || !g.clock || g.paused) return;
   const c = g.clock;
   room.timer = setTimeout(() => {
     room.timer = null;
@@ -370,7 +378,8 @@ function startGame(room) {
     phase: 'intro', started: Date.now(), played: 0,
     rounds: s.rounds.slice(), ri: 0, pattern: s.rounds[0], pool: s.pool, cards: s.cards, pace: s.pace, daub: s.daub, voice: s.voice,
     order: ids.slice(), players, called: [], calledSet: {}, lastBallAt: 0, paused: false,
-    claim: null, round: null, history: [], log: [], logSeq: 0, clock: null, awards: null, champions: null
+    claim: null, round: null, history: [], log: [], logSeq: 0, clock: null, awards: null, champions: null,
+    trail: []                        // the recap: each round, how far every card was from the pattern after each ball
   };
   beginRound(room);
   fx(room, 'start');
@@ -382,9 +391,22 @@ function beginRound(room) {
   g.called = []; g.calledSet = {}; g.lastBallAt = 0; g.claim = null; g.round = null; g.paused = false;
   g.bag = shuffle(Array.from({ length: Bingo.poolSize(g.pool) }, (_, i) => i + 1));
   for (const id of inGame(g)) dealCards(g, id);
+  (g.trail = g.trail || []).push({ ri: g.ri, pattern: g.pattern, winners: [], by: {} });
+  noteTrail(g);
   log(room, 'Round ' + (g.ri + 1) + ': ' + patternOf(g).name + '.', 'round');
   fx(room, 'round', { ri: g.ri, pattern: g.pattern });
   setClock(room, 'intro', INTRO_MS);
+}
+// For the recap: squares to go on each player's best card, going by what has been called (daubed or not).
+function noteTrail(g) {
+  const t = g.trail && g.trail[g.trail.length - 1];
+  if (!t || t.ri !== g.ri) return;
+  const n = g.called.length, pat = patternOf(g);
+  for (const id of inGame(g)) {
+    const row = t.by[id] || (t.by[id] = []);
+    while (row.length < n) row.push(null);         // joined part way through
+    row[n] = Math.min(...P(g, id).cards.map(card => Bingo.distance(pat, Bingo.markedSquares(card, g.calledSet, null)).away));
+  }
 }
 function startCalling(room) {
   const g = room.game;
@@ -414,6 +436,7 @@ function callBall(room) {
       me.cards.forEach((card, k) => { for (let s = 0; s < 25; s++) if (card[s] === id) me.daubs[k][s] = true; });
     }
   }
+  noteTrail(g);
   fx(room, 'ball', { id, n: g.called.length, call: Bingo.callOf(g.pool, id) });
   armBall(room);
 }
@@ -425,13 +448,35 @@ function nextBall(room) {
   if (g.paused) { g.paused = false; callBall(room); g.paused = true; stopClock(room); }
   else callBall(room);
 }
-function pause(room, on) {
+// Between balls, a pause drops the clock: balls can still be called by hand, one at a time. Anywhere else
+// (an intro, a card being checked, the standings) the clock stands still and carries on where it was.
+function pause(room, on, quiet) {
   const g = room.game;
-  if (!g || g.phase !== 'play') return;
-  if (on === g.paused) return;
-  g.paused = on;
-  if (on) { stopClock(room); fx(room, 'pause'); }
-  else { fx(room, 'resume'); if (g.pace) setClock(room, 'ball', Math.max(1500, g.pace * 500), true); else armBall(room); }
+  if (!g || g.phase === 'gameOver' || on === g.paused) return;
+  if (on) {
+    g.paused = true; g.pausedAt = Date.now();
+    if (g.phase === 'play') stopClock(room); else clearTimer(room);
+  } else {
+    const now = Date.now(), gap = now - g.pausedAt, later = t => (t ? Math.min(now, t + gap) : t);
+    g.paused = false; g.pausedAt = 0; g.started += gap;
+    g.lastBallAt = later(g.lastBallAt);
+    for (const id of g.order) { const me = P(g, id); if (me) me.botBingoAt = later(me.botBingoAt); }
+    if (g.claim) g.claim.at = later(g.claim.at);
+    if (g.phase !== 'play') { if (g.clock) g.clock.at += gap; armTimer(room); }
+    else if (g.pace && g.bag.length) setClock(room, 'ball', Math.max(1500, g.pace * 500), true);
+    else armBall(room);
+  }
+  if (!quiet) fx(room, on ? 'pause' : 'resume');
+}
+// Change how fast the balls come, now and for the next game.
+function setPace(room, v) {
+  const g = room.game;
+  if (!PACE_CHOICES.includes(v)) return;
+  room.settings.pace = v;
+  if (!g || g.phase === 'gameOver' || g.pace === v) return;
+  g.pace = v;
+  fx(room, 'pace', { pace: v });
+  if (g.phase === 'play' && !g.paused && g.bag.length) { stopClock(room); armBall(room); }
 }
 
 /* -------- daubs and claims */
@@ -476,6 +521,7 @@ function claim(room, p) {
     fx(room, 'falseBingo', { pid: p.id, away: best.away });
     return;
   }
+  if (g.paused) pause(room, false, true);           // a good shout ends the break
   me.claimedAt = now;
   me.stats.bingos++;
   const latency = now - g.lastBallAt;
@@ -515,6 +561,7 @@ function endRound(room) {
   }
   g.round = { ri: g.ri, pattern: g.pattern, winners, balls: g.called.length, points: pat.points, results, ball: g.claim ? g.claim.ball : null };
   g.history.push({ ri: g.ri, pattern: g.pattern, winners, balls: g.called.length });
+  { const t = g.trail && g.trail[g.trail.length - 1]; if (t && t.ri === g.ri) t.winners = winners; }
   g.claim = null;
   g.phase = 'roundOver';
   log(room, winners.length ? winners.map(id => pname(room, id)).join(' & ') + (winners.length > 1 ? ' share ' : ' takes ') + 'round ' + (g.ri + 1) + ' on ball ' + g.called.length + '.' : 'Nobody called it. Round ' + (g.ri + 1) + ' goes unclaimed.', 'roundOver');
@@ -646,6 +693,7 @@ function botTick(room) {
   if (!g) return false;
   let changed = false;
   const now = Date.now();
+  if (g.paused && g.phase !== 'play') return false;
   for (const id of inGame(g)) {
     if (!isBot(room, id)) continue;
     const p = room.players.get(id), me = P(g, id);
@@ -671,6 +719,7 @@ function botTick(room) {
       });
     }
     const best = bestCard(g, me);
+    if (g.paused) continue;                          // bots keep quiet through a break
     if (best.away === 0) {
       if (!me.botBingoAt) me.botBingoAt = now;
       else if (now - me.botBingoAt > (700 + 2600 * (1 - speed)) * drag / SPEED) { claim(room, p); changed = true; }
@@ -687,6 +736,7 @@ function botTick(room) {
 
 function adminAction(room, m) {
   const g = room.game;
+  if (g && g.paused && ['skipIntro', 'skip', 'endRound', 'endGame'].includes(m.a)) pause(room, false, true);
   switch (m.a) {
     case 'start': if (!g) startGame(room); return;
     case 'again': if (g && g.phase === 'gameOver') { room.game = null; startGame(room); } return;
@@ -708,6 +758,8 @@ function adminAction(room, m) {
     case 'next': nextBall(room); return;
     case 'pause': pause(room, true); return;
     case 'resume': pause(room, false); return;
+    case 'pace': setPace(room, Number(m.v)); return;
+    case 'endRound': if (g && g.phase === 'play') endRound(room); return;
   }
 }
 
@@ -717,7 +769,7 @@ function publicState(room) {
   const g = room.game;
   const pl = id => { const p = room.players.get(id); return p ? { id: p.id, name: p.name, on: p.connected, color: p.color, face: p.face, bot: !!p.bot, level: p.bot ? botLevel(p.level) : undefined } : null; };
   const s = {
-    code: room.code, phones: !!room.phones, phase: g ? g.phase : 'lobby',
+    code: room.code, phones: !!room.phones, phase: g ? g.phase : 'lobby', paused: !!(g && g.paused),
     players: (g ? g.order.filter(id => room.players.has(id)) : seats(room)).map(pl).filter(Boolean),
     captain: captainId(room), settings: room.settings,
     minPlayers: MIN_PLAYERS, maxPlayers: MAX_PLAYERS, cardChoices: CARD_CHOICES, paceChoices: PACE_CHOICES, maxRounds: MAX_ROUNDS,
@@ -738,9 +790,10 @@ function publicState(room) {
       called: g.called, last, left: g.bag ? g.bag.length : 0, paused: g.paused,
       claim: g.claim ? { pids: g.claim.pids, ball: g.claim.ball, cards: g.claim.cards } : null,
       round: g.round, history: g.history,
-      clock: g.clock && g.clock.show ? { what: g.clock.what, left: Math.max(0, g.clock.at - Date.now()), len: g.clock.len } : null,
-      elapsed: g.phase === 'gameOver' ? g.played : Date.now() - g.started,
-      log: g.log.slice(-20), awards: g.awards || null, champions: g.champions || null
+      clock: g.clock && g.clock.show ? { what: g.clock.what, left: Math.max(0, g.clock.at - clockNow(g)), len: g.clock.len } : null,
+      elapsed: g.phase === 'gameOver' ? g.played : clockNow(g) - g.started,
+      log: g.log.slice(-20), awards: g.awards || null, champions: g.champions || null,
+      trail: g.phase === 'gameOver' ? g.trail || [] : null
     };
     // Winners' cards are shown on the TV once the round is over, never during it.
     if (g.phase === 'claim' && g.claim) {
@@ -756,6 +809,7 @@ function stateFor(room, pub, p) {
   const playing = g ? !!(g.players[p.id] && !g.players[p.id].left) : room.order.includes(p.id);
   s.me = { id: p.id, name: p.name, color: p.color, face: p.face, isCaptain: pub.captain === p.id, playing };
   s.me.chats = chatsFor(room, p.id);
+  s.adm = Admin.view(room, p);
   if (g && pub.game && pub.game.claimCards) s.game = Object.assign({}, pub.game, { claimCards: null });
   if (g && playing) {
     const me = g.players[p.id];
@@ -792,6 +846,7 @@ function pushAll(room) {
 function dropPlayer(room, p, kicked) {
   const g = room.game;
   const i = room.order.indexOf(p.id);
+  if (kicked) { p.token = rid(); p.admin = false; }        // the phone's old key no longer opens this door
   if (g && g.players[p.id] && !g.players[p.id].left && g.phase !== 'gameOver') {
     const me = g.players[p.id];
     me.left = true;
@@ -848,6 +903,7 @@ function onMessage(ws, m) {
     if (!room) return send(ws, { t: 'error', code: 'noroom', msg: "Can't find that room. Check the 4-letter code on the TV.", wait: justStarted() });
     const name = clean(m.name, 12).toUpperCase();
     if (!name) return send(ws, { t: 'error', msg: 'Enter your name.' });
+    if (Admin.blocks(room, name)) return send(ws, { t: 'error', msg: 'You can’t join this game.' });
     let p = [...room.players.values()].find(x => x.name === name);
     const g = room.game;
     if (p) {
@@ -899,6 +955,7 @@ function onMessage(ws, m) {
   const p = room.players.get(ws.pid);
   if (!p) return;
   const g = room.game;
+  if (Admin.handle(ws, room, p, m)) return;
   switch (m.t) {
     case 'face': {
       const f = String(m.f || '');
@@ -908,9 +965,10 @@ function onMessage(ws, m) {
       break;
     }
     case 'chat': chat(room, p, m); break;
+    case 'pause': if (captainId(room) === p.id || p.admin) pause(room, m.on !== false); break;
     case 'h':
       if (captainId(room) !== p.id) break;
-      if (['start', 'skipIntro', 'skip', 'next', 'pause', 'resume', 'again'].includes(m.a) || (m.a === 'lobby' && g && g.phase === 'gameOver')) adminAction(room, m);
+      if (['start', 'skipIntro', 'skip', 'next', 'pause', 'resume', 'pace', 'again', 'settings', 'addBot', 'removeBot', 'botLevel'].includes(m.a) || (m.a === 'lobby' && g && g.phase === 'gameOver')) adminAction(room, m);
       break;
     case 'daub': if (g) { daub(room, p, m); pushDisplays(room); } return;    // the phone is told directly; the TV sees "1 away" move
     case 'bingo': if (g) claim(room, p); break;
@@ -930,6 +988,60 @@ function onClose(ws) {
     pushAll(room);
   }
 }
+
+/* -------------------------------------------------------- admin controls */
+
+// The panel itself is in admin.js; this is what it can see and do in this game.
+const Admin = adminControls({
+  send, push: pushAll, steps: [-1, 1], maxName: 12, upper: true, hostWord: 'captain',
+  find: (room, id) => room.players.get(id),
+  players(room) {
+    const g = room.game, cap = captainId(room);
+    return seats(room).filter(id => !(g && g.players[id] && g.players[id].left)).map(id => {
+      const p = room.players.get(id);
+      return { id, name: p.name, on: p.connected, host: id === cap, noHost: !!p.bot, tag: p.bot ? 'bot' : '' };
+    });
+  },
+  remove: (room, p) => dropPlayer(room, p, true),
+  rename(room, p, name) { p.name = name; },
+  makeHost(room, p) { if (p.bot || !p.connected) return false; room.leader = p.id; },
+  scores(room) {
+    const g = room.game;
+    if (!g || g.phase === 'gameOver') return null;
+    return inGame(g).filter(id => room.players.has(id)).map(id => ({ id, name: pname(room, id), value: P(g, id).points }));
+  },
+  addScore(room, id, d) { const me = P(room.game, id); me.points = Math.max(0, me.points + d); },
+  controls(room) {
+    const g = room.game, n = seats(room).length;
+    if (!g) return (n >= MIN_PLAYERS ? [{ a: 'start', label: 'Start bingo night' }] : []).concat(n < MAX_PLAYERS ? [{ a: 'addBot', label: 'Add a bot' }] : []);
+    const out = [], mid = g.phase !== 'gameOver', last = g.ri + 1 >= g.rounds.length, k = PACE_CHOICES.indexOf(g.pace);
+    if (mid) out.push({ a: 'pause', label: g.paused ? 'Resume' : 'Pause' });
+    if (g.phase === 'intro') out.push({ a: 'skip', label: 'Skip the intro' });
+    if (g.phase === 'claim') out.push({ a: 'skip', label: 'Skip the drum roll' });
+    if (g.phase === 'roundOver') out.push({ a: 'skip', label: last ? 'Finish the night' : 'Next round' });
+    if (g.phase === 'play') {
+      if (g.bag.length) out.push({ a: 'next', label: 'Call the next ball' });
+      if (k > 0 && k < PACE_CHOICES.length - 1) out.push({ a: 'slower', label: 'Slow down: every ' + PACE_CHOICES[k + 1] + 's' });
+      if (k > 1) out.push({ a: 'faster', label: 'Speed up: every ' + PACE_CHOICES[k - 1] + 's' });
+      out.push(k ? { a: 'manual', label: 'Call balls by hand' } : { a: 'auto', label: 'Call balls every ' + DEFAULT_SETTINGS.pace + 's' });
+      for (const id of inGame(g)) if (!P(g, id).claimedAt && P(g, id).lockedUntil <= Date.now() && bestCard(g, P(g, id)).away === 0) out.push({ a: 'shout:' + id, label: 'Shout BINGO for ' + pname(room, id) });
+      out.push({ a: 'endRound', label: 'End this round', ask: ['End this round?', 'Nobody wins it, and the night moves on to the next one.', 'End the round'] });
+    }
+    if (mid) out.push({ a: 'finish', label: 'Finish the night now', ask: ['Finish the night?', 'Whoever is ahead right now is the champion.', 'Finish it'] });
+    out.push({ a: 'end', label: 'End the game for everyone', danger: true, ask: ['End this game?', 'Everyone goes back to the lobby and this game is gone.', 'End the game'] });
+    return out;
+  },
+  run(room, a) {
+    const g = room.game, step = d => setPace(room, PACE_CHOICES[PACE_CHOICES.indexOf(g.pace) + d]);
+    if (a === 'pause') pause(room, !g.paused);
+    else if (a === 'slower') step(1);
+    else if (a === 'faster') step(-1);
+    else if (a === 'manual') setPace(room, 0);
+    else if (a === 'auto') setPace(room, DEFAULT_SETTINGS.pace);
+    else if (a.startsWith('shout:')) claim(room, room.players.get(a.slice(6)));
+    else adminAction(room, { a: { finish: 'endGame', end: 'lobby' }[a] || a });
+  }
+});
 
 /* ------------------------------------------------------------- websocket */
 
@@ -958,7 +1070,7 @@ setInterval(() => {
 }, 30000).unref();
 // The clock on the TV counts down on its own; a push every few seconds keeps every screen honest.
 setInterval(() => {
-  for (const room of rooms.values()) if (room.game && room.game.clock && room.game.clock.show && room.displays.size) {
+  for (const room of rooms.values()) if (room.game && room.game.clock && room.game.clock.show && !room.game.paused && room.displays.size) {
     const d = JSON.stringify({ t: 'tick', left: Math.max(0, room.game.clock.at - Date.now()) });
     for (const ws of room.displays) if (ws.readyState === 1) ws.send(d);
   }
@@ -967,4 +1079,4 @@ setInterval(() => {
 if (require.main === module) {
   server.listen(PORT, () => console.log('Friend Bingo on port ' + PORT + ' (build ' + BUILD + ')'));
 }
-module.exports = { server, rooms, packRoom, restoreRoom, _t: { Bingo } };
+module.exports = { server, rooms, packRoom, restoreRoom, pushAll, _t: { Bingo } };

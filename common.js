@@ -8,7 +8,7 @@
   F.TITLE = 'FRIEND BINGO';
   F.SUB = 'BINGO NIGHT';
   // Shown small on the start screens. Goes up with every change; CHANGELOG.md says what each one was.
-  F.VERSION = '1.7.0';
+  F.VERSION = '1.8.0';
 
   F.$ = function (sel, root) { return (root || document).querySelector(sel); };
   F.esc = function (s) {
@@ -326,6 +326,74 @@
     var k = ++logoN;
     return '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="fbg' + k + '" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#ff8fb3"/><stop offset=".55" stop-color="#ff3d7f"/><stop offset="1" stop-color="#8a0f3f"/></radialGradient><radialGradient id="fbh' + k + '" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><circle cx="50" cy="50" r="47" fill="url(#fbg' + k + ')"/><circle cx="50" cy="50" r="30" fill="#fff6e8"/><text x="50" y="62" text-anchor="middle" font-family="Lilita One, Impact, sans-serif" font-size="34" fill="#8a0f3f">★</text><ellipse cx="34" cy="26" rx="16" ry="9" fill="url(#fbh' + k + ')" transform="rotate(-30 34 26)"/></svg>';
   };
+  F.WORDS = '<span class="words">FRIEND BINGO</span>';
+
+  /* ---- lists of your own: kept on the screen that wrote them, used in place of the numbers ---- */
+  F.lists = function () { var l = F.store.get('fb.lists', []); return Array.isArray(l) ? l : []; };
+  // Write a list, or edit one. Gives back the balls to use, or null if nothing changed.
+  F.editList = function (existing) {
+    return F.dialog({ title: existing ? 'Edit the list' : 'Write a list', text: 'One per line, at least ' + B.MIN_CUSTOM + ' and up to ' + B.MAX_CUSTOM + '. The first fifth become the B column, the next the I, and so on.', html: '<input class="dlg-in dlg-name" maxlength="30" placeholder="Name this list" value="' + F.esc(existing ? existing.name : '') + '">', textarea: { rows: 10, placeholder: 'Someone spills a drink\nChino is late\nRoman tells the hiking story\n…', value: existing ? existing.items.join('\n') : '' }, buttons: [{ label: 'Save & use', kind: 'pri', value: true }].concat(existing ? [{ label: 'Delete', kind: 'red', value: 'del' }] : []).concat([{ label: 'Cancel', kind: 'ghost', value: false }]) })
+      .then(function (r) {
+        if (!r || !r.value) return null;
+        var ls = F.lists();
+        if (r.value === 'del') { F.store.set('fb.lists', ls.filter(function (l) { return l.name !== existing.name; })); return { kind: 'classic' }; }
+        var seen = {}, items = String(r.text || '').split('\n').map(function (x) { return x.trim(); }).filter(function (x) { var k = x.toLowerCase(); if (!x || seen[k]) return false; seen[k] = 1; return true; }).slice(0, B.MAX_CUSTOM);
+        var name = String(r.name || '').trim() || 'My list';
+        if (items.length < B.MIN_CUSTOM) { F.dialog({ title: 'A few more', text: 'That’s ' + items.length + '. A list needs at least ' + B.MIN_CUSTOM + ' things so every card can be different. Nothing was saved.' }); return null; }
+        ls = ls.filter(function (l) { return l.name !== name && !(existing && l.name === existing.name); });
+        ls.unshift({ name: name, items: items });
+        F.store.set('fb.lists', ls.slice(0, 12));
+        return { kind: 'custom', name: name, items: items };
+      });
+  };
+
+  /* ---- the recap: how close everyone was, ball by ball ---- */
+  function nameIn(s, id) { var p = s.players.filter(function (x) { return x.id === id; })[0]; return p ? p.name : '?'; }
+  function lastOf(row) { return row[row.length - 1]; }
+  // The rounds worth showing, and the closest of them: the one where a loser was nearest at the end.
+  F.recapRounds = function (s) { return ((s.game && s.game.trail) || []).filter(function (t) { return Object.keys(t.by).some(function (id) { return t.by[id].length > 2; }); }); };
+  F.closestRound = function (s) {
+    var best = null, score = 99;
+    F.recapRounds(s).forEach(function (t) {
+      var near = Math.min.apply(null, [90].concat(Object.keys(t.by).filter(function (id) { return t.winners.indexOf(id) < 0 && lastOf(t.by[id]) != null; }).map(function (id) { return lastOf(t.by[id]); }))) + (t.winners.length ? 0 : 50);
+      if (near <= score) { score = near; best = t; }
+    });
+    return best;
+  };
+  F.recapText = function (s, t) {
+    var n = Math.max.apply(null, Object.keys(t.by).map(function (id) { return t.by[id].length - 1; })), names = function (ids) { var l = ids.map(function (id) { return nameIn(s, id); }), z = l.pop(); return l.length ? l.join(', ') + ' and ' + z : z; };
+    var out = [t.winners.length ? names(t.winners) + (t.winners.length > 1 ? ' shared it' : ' took it') + ' on ball ' + n : 'Nobody shouted in ' + F.plural(n, 'ball')];
+    var rest = Object.keys(t.by).filter(function (id) { return t.winners.indexOf(id) < 0; });
+    var late = rest.filter(function (id) { return t.by[id].indexOf(0) === n; });
+    rest.forEach(function (id) { var k = t.by[id].indexOf(0); if (k >= 0 && k < n) out.push(nameIn(s, id) + ' had it on ball ' + k + ' and never shouted'); });
+    if (late.length) out.push(names(late) + ' had it on the last ball too, but didn’t shout');
+    var one = rest.filter(function (id) { return lastOf(t.by[id]) === 1; });
+    if (one.length) out.push(names(one) + (one.length > 1 ? ' were' : ' was') + ' one square away');
+    return out.join('. ') + '.';
+  };
+  // Squares to go on everyone's best card after each ball. w and h are the drawing's size, k scales the lettering.
+  F.recapChart = function (s, t, w, h, k) {
+    var ids = s.game.order.filter(function (id) { return t.by[id] && lastOf(t.by[id]) != null; });
+    var n1 = Math.max.apply(null, ids.map(function (id) { return t.by[id].length - 1; })), top = Math.max.apply(null, ids.map(function (id) { return Math.max.apply(null, t.by[id].filter(function (v) { return v != null; })); }));
+    if (!ids.length || n1 < 2) return '';
+    var L = 30 * k, R = 98 * k, T = 12 * k, Bm = 26 * k, X = function (n) { return L + (w - L - R) * n / n1; }, Y = function (v) { return h - Bm - (h - T - Bm) * v / top; };
+    var o = '<svg class="trail" viewBox="0 0 ' + w + ' ' + h + '" data-l="' + L + '" data-r="' + (w - R) + '" role="img" aria-label="Squares to go for each player, ball by ball" font-family="Nunito, sans-serif" font-weight="700" font-size="' + 12.5 * k + '">';
+    [0, Math.round(top / 2), top].forEach(function (v) { o += '<path d="M' + L + ' ' + Y(v) + ' H' + (w - R) + '" stroke="' + (v ? '#ffffff' : '#ffcc33') + '" stroke-opacity="' + (v ? .14 : .8) + '" stroke-width="' + k + '"/><text x="' + (L - 8 * k) + '" y="' + (Y(v) + 4 * k) + '" text-anchor="end" fill="' + (v ? '#c9cdf2' : '#ffcc33') + '">' + v + '</text>'; });
+    o += '<text x="' + L + '" y="' + (h - 6 * k) + '" fill="#c9cdf2">The deal</text><text x="' + (w - R) + '" y="' + (h - 6 * k) + '" text-anchor="end" fill="#c9cdf2">Ball ' + n1 + '</text>';
+    var ends = ids.map(function (id, i) {
+      var row = t.by[id], c = F.colorOf(s.players.filter(function (p) { return p.id === id; })[0]).c1, won = t.winners.indexOf(id) >= 0, nudge = (i - (ids.length - 1) / 2) * 1.5 * k, d = '', on = false;   // so equal lines sit side by side
+      row.forEach(function (v, n) { if (v == null) return; d += (on ? 'H' + X(n).toFixed(1) + 'V' : 'M' + X(n).toFixed(1) + ' ') + (Y(v) + nudge).toFixed(1); on = true; });
+      o += '<path d="' + d + '" fill="none" stroke="' + c + '" stroke-width="' + (won ? 3.4 : 2) * k + '" stroke-linejoin="round"' + (won ? '' : ' stroke-opacity=".85"') + '/><circle cx="' + X(row.length - 1) + '" cy="' + (Y(lastOf(row)) + nudge) + '" r="' + (won ? 5.5 : 4) * k + '" fill="' + c + '" stroke="' + (won ? '#fff' : '#0a0d2b') + '" stroke-width="' + 1.5 * k + '"/>';
+      return { y: Y(lastOf(row)) + nudge, c: c, name: nameIn(s, id) };
+    }).sort(function (a, b) { return a.y - b.y; });
+    // Names that would sit on top of each other are nudged apart, then back up off the bottom.
+    var gap = Math.min(15 * k, (h - T - Bm) / ends.length), i;
+    for (i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + gap);
+    for (i = ends.length - 1; i >= 0; i--) ends[i].y = Math.min(ends[i].y, i === ends.length - 1 ? h - Bm : ends[i + 1].y - gap);
+    ends.forEach(function (e) { o += '<circle cx="' + (w - R + 15 * k) + '" cy="' + e.y + '" r="' + 4 * k + '" fill="' + e.c + '"/><text x="' + (w - R + 23 * k) + '" y="' + (e.y + 4.3 * k) + '" fill="#fff">' + F.esc(e.name.length > 9 ? e.name.slice(0, 8) + '…' : e.name) + '</text>'; });
+    return o + '<path class="at" d="" stroke="#fff" stroke-width="' + k + '" stroke-dasharray="' + 3 * k + ' ' + 3 * k + '"/></svg>';
+  };
+
   F.LOGO = F.logo();
 })();
 
@@ -338,7 +406,7 @@
 (function () {
   'use strict';
   var HUB = 'https://friendgamenight.onrender.com/';
-  var GN = { phone: 'top-left', tv: 'top-center', dock: '#status .in', before: '', cls: '' };
+  var GN = { phone: 'top-left', tv: 'top-center', dock: '.view.on .bar-l', before: '', cls: '' };
   // phone/tv: top-left, top-center, top-right, bottom-left… for the loose button.
   // dock: selectors (comma = try in order) for a bar on the phone page to sit in; before: put it
   // in front of this child (else first); cls: the game's own small round button class.

@@ -24,6 +24,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   --display: 'Lilita One', 'Impact', 'Arial Black', sans-serif;
   --text: 'Nunito', 'Segoe UI', Helvetica, Arial, sans-serif;
   --r: 22px; --r2: 14px; --r3: 10px;
+  /* the menu, the sheets and the pause screen (party.js) */
+  --pt-ink: #050719; --pt-bg: #10153f; --pt-panel: #1f2a70; --pt-edge: var(--edge2); --pt-text: var(--ink); --pt-muted: var(--ink3);
+  --pt-hi: var(--gold); --pt-hi-ink: var(--gold-ink); --pt-bad: #c2304a; --pt-display: var(--display); --pt-font: var(--text); --pt-case: uppercase; --pt-r: 22px; --pt-br: 999px;
   --glow: 0 0 24px rgba(255, 61, 127, .55);
   --bulb: 0 0 6px #ffcc33, 0 0 14px rgba(255, 204, 51, .6);
 }
@@ -74,6 +77,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .bcard.won { box-shadow: 0 0 0 4px var(--gold), 0 0 40px rgba(255, 204, 51, .6), 0 10px 30px rgba(0, 0, 0, .45); }
 @keyframes splat { 0% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) scale(0); } 60% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) scale(1.18); } 100% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) scale(1); } }
 @keyframes nopeX { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6%); } 40% { transform: translateX(6%); } 60% { transform: translateX(-4%); } 80% { transform: translateX(3%); } }
+
+.bcard .sq.free { flex-direction: column; }
 
 /* --------------------------------------------------------------- buttons */
 .btn { font: 400 1.05em/1 var(--display); letter-spacing: .06em; text-transform: uppercase; color: var(--gold-ink); background: var(--gold-bg); border: 0; padding: .95em 1.6em; cursor: pointer; border-radius: 999px; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, .18), 0 4px 10px rgba(0, 0, 0, .35); transition: filter .12s, transform .12s; -webkit-tap-highlight-color: transparent; user-select: none; }
