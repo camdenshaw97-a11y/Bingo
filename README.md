@@ -36,3 +36,11 @@ Any phone can unlock the admin panel: menu, **Admin controls**, then the PIN. Th
 - `tv.html`, `index.html`, `common.js`, `style.css` — the TV, the phone, and what they share (connection, dialogs, synthesized sounds, the caller's voice, ball and card drawing).
 - `admin.js`, `party.js` — the admin panel (server half), and the phone's menu, sheets and pause screen. The same two files are in each of the earlier games.
 - `test/play.js`, `test/admin.js` — the test suite.
+
+## Ending a game from the launcher
+
+The Game Night launcher has a "Manage running games" panel. With the admin PIN (the same `ADMIN_PIN`
+environment variable) it lists the rooms open on this server and can end them. `ended-rooms.js` is the
+server's half (`POST /admin/rooms`, `POST /admin/end`, and the `/ended` page) and `ended.js` is the half
+in the pages. Both files are the same in every game: change them everywhere or nowhere.
+`node test/ended.js` checks it.
