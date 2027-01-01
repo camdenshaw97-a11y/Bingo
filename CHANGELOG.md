@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.0 — 2027-01-01
+
+- The launcher's "Manage running games" panel can now watch this game: with the admin PIN it opens the TV's
+  view of a room, without sound and without any controls. A watcher doesn't count as a TV or a player.
+
 ## 1.9.0 — 2027-01-01
 
 - Game Night's launcher can now end a game that was left running. With the admin PIN, its "Manage running
