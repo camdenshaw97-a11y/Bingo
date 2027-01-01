@@ -15,6 +15,7 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { WebSocketServer } = require('ws');
+const Ended = require('./ended-rooms.js');   // ending a room from the Game Night hub
 const QRCode = require('qrcode');
 const Bingo = require('./bingo');
 const Profiles = require('./profiles');
@@ -22,7 +23,7 @@ const adminControls = require('./admin');
 
 const PORT = process.env.PORT || 3000;
 const PUB = __dirname;
-const PAGE_FILES = new Set(['index.html', 'tv.html', 'common.js', 'guide.js', 'phones.js', 'party.js', 'bingo.js', 'style.css', 'lilita.woff2', 'nunito-400.woff2', 'nunito-700.woff2', 'nunito-900.woff2']);
+const PAGE_FILES = new Set(['index.html', 'tv.html', 'common.js', 'ended.js', 'guide.js', 'phones.js', 'party.js', 'bingo.js', 'style.css', 'lilita.woff2', 'nunito-400.woff2', 'nunito-700.woff2', 'nunito-900.woff2']);
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -32,7 +33,7 @@ const MIME = {
 // A fingerprint of the pages as they are right now, so a screen left open across an update reloads itself.
 const BUILD = (() => {
   const h = crypto.createHash('sha1');
-  for (const f of ['index.html', 'tv.html', 'common.js', 'guide.js', 'phones.js', 'party.js', 'bingo.js', 'style.css']) {
+  for (const f of ['index.html', 'tv.html', 'common.js', 'ended.js', 'guide.js', 'phones.js', 'party.js', 'bingo.js', 'style.css']) {
     try { h.update(fs.readFileSync(path.join(PUB, f))); } catch (e) { /* missing file: nothing to add */ }
   }
   return h.digest('hex').slice(0, 12);
@@ -95,6 +96,7 @@ const server = http.createServer((req, res) => {
   try { p = decodeURIComponent(u.pathname); } catch (e) { res.writeHead(400); return res.end(); }
   if (p === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok'); }
   if (p === '/rooms') return listRooms(req, res);
+  if (Ended.http(req, res, p, rooms, wss)) return;
   if (p === '/version') { res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }); return res.end(BUILD); }
   if (p === '/uptime') {
     res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
@@ -140,7 +142,7 @@ function makeCode() {
   for (;;) {
     let c = CODE_LETTER;
     for (let i = 1; i < 4; i++) c += letters[crypto.randomInt(letters.length)];
-    if (!rooms.has(c)) return c;
+    if (!rooms.has(c) && !Ended.has(c)) return c;
   }
 }
 
@@ -1052,6 +1054,7 @@ wss.on('connection', ws => {
   ws.on('message', raw => {
     let m;
     try { m = JSON.parse(raw); } catch (e) { return; }
+    if (Ended.refuse(ws, m)) return;
     try { onMessage(ws, m); } catch (e) { console.error('message error', e); }
   });
   ws.on('close', () => { try { onClose(ws); } catch (e) { console.error('close error', e); } });
